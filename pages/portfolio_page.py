@@ -1,4 +1,15 @@
+import unicodedata
+
 from playwright.sync_api import Page, expect
+
+
+def _normalizar_texto(texto: str) -> str:
+    sem_acentos = unicodedata.normalize("NFD", texto)
+    return "".join(
+        caractere
+        for caractere in sem_acentos
+        if unicodedata.category(caractere) != "Mn"
+    ).casefold()
 
 
 class PortfolioPage:
@@ -33,10 +44,24 @@ class PortfolioPage:
     ):
         """Preenche e submete um aporte pela interface da carteira."""
         self.select_ativo.wait_for(state="visible")
-        try:
-            self.select_ativo.select_option(label=ativo)
-        except Exception:
-            self.select_ativo.select_option(value=ativo)
+        opcoes = self.select_ativo.locator("option").evaluate_all(
+            """elementos => elementos.map(elemento => ({
+                valor: elemento.value,
+                nome: elemento.label.split("(")[0].trim()
+            }))"""
+        )
+        nome_normalizado = _normalizar_texto(ativo)
+        opcao = next(
+            (
+                item
+                for item in opcoes
+                if _normalizar_texto(item["nome"]) == nome_normalizado
+            ),
+            None,
+        )
+        if opcao is None:
+            raise ValueError(f"Ativo não disponível na carteira: {ativo}")
+        self.select_ativo.select_option(value=opcao["valor"])
         self.input_quantidade.fill(quantidade)
         self.input_preco_compra.fill(preco)
         self.input_dias_investidos.fill(dias_inv)
@@ -52,7 +77,16 @@ class PortfolioPage:
 
     def obter_linha_por_ativo(self, nome_ativo: str):
         """Retorna a última linha da tabela que corresponde ao ativo."""
-        return self.linhas_tabela.filter(has_text=nome_ativo).last
+        nome_normalizado = _normalizar_texto(nome_ativo)
+        textos = self.linhas_tabela.all_text_contents()
+        indices = [
+            indice
+            for indice, texto in enumerate(textos)
+            if nome_normalizado in _normalizar_texto(texto)
+        ]
+        if not indices:
+            return self.linhas_tabela.filter(has_text=nome_ativo).last
+        return self.linhas_tabela.nth(indices[-1])
 
     def obter_alerta_erro(self):
         """Expõe o alerta da carteira para asserções do teste."""
